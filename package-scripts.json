@@ -1,0 +1,5 @@
+{
+  "scripts": {
+    "seed": "node -r ts-node/register src/lib/db/seed-extended.ts"
+  }
+}
