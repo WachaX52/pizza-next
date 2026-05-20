@@ -7,14 +7,14 @@ import { usePathname } from 'next/navigation';
 import { CartIcon } from '@/components/cart/cart-icon';
 import { ProfileDropdown } from '@/components/auth/profile-dropdown';
 import { useAuth } from '@/hooks/useAuth';
-import LoginModal from '@/components/UI/modals/login.modal';
-import RegistrationModal from '@/components/UI/modals/registration.modal';
+import { Modal } from '@/components/common/Modal';
+import { LoginForm } from '@/components/auth/LoginForm';
+import { RegistrationForm } from '@/components/auth/RegistrationForm';
 import { CartModal } from '@/components/cart/cart-modal';
 
 const categories = [
   { id: 'pizzas', label: 'Піци', href: '/' },
   { id: 'drinks', label: 'Напої', href: '/drinks' },
-  { id: 'promotions', label: 'Акції', href: '/promotions' },
 ];
 
 export default function Header() {
@@ -89,14 +89,23 @@ export default function Header() {
         </div>
       </header>
 
-      <RegistrationModal
-        isOpen={isRegistrationOpen}
-        onClose={() => setIsRegistrationOpen(false)}
-      />
-      <LoginModal
+      {/* Modals */}
+      <Modal
         isOpen={isLoginOpen}
         onClose={() => setIsLoginOpen(false)}
-      />
+        title="Вхід"
+      >
+        <LoginForm onSuccess={() => setIsLoginOpen(false)} />
+      </Modal>
+
+      <Modal
+        isOpen={isRegistrationOpen}
+        onClose={() => setIsRegistrationOpen(false)}
+        title="Реєстрація"
+      >
+        <RegistrationForm onSuccess={() => setIsRegistrationOpen(false)} />
+      </Modal>
+
       <CartModal />
     </>
   );

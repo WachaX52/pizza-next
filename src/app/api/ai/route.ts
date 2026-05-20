@@ -1,7 +1,6 @@
 import { NextRequest, NextResponse } from 'next/server';
 import OpenAI from 'openai';
-import Database from 'better-sqlite3';
-import path from 'path';
+import { getDb } from '@/lib/db';
 import { Promotion, PromotionConditions } from '@/types/promotion.types';
 import { getAvailablePromotionsForCart, generatePromotionRecommendation } from '@/lib/promotions/engine';
 
@@ -35,6 +34,15 @@ interface PromotionRow {
 
 export async function POST(request: NextRequest) {
   try {
+    // Check API key
+    if (!process.env.OPENAI_API_KEY) {
+      console.error('❌ OPENAI_API_KEY is not set');
+      return NextResponse.json(
+        { error: 'AI service is not configured. Please add OPENAI_API_KEY to .env file.' },
+        { status: 500 }
+      );
+    }
+
     const { message, cart } = await request.json();
 
     if (!message || typeof message !== 'string') {
@@ -44,13 +52,23 @@ export async function POST(request: NextRequest) {
       );
     }
 
+    console.log('🤖 AI Request:', { message, cartSize: cart?.length || 0 });
+
     // Get data from database
-    const dbPath = path.join(process.cwd(), 'database.db');
-    const db = new Database(dbPath);
+    const db = getDb();
     const pizzas = db.prepare('SELECT * FROM pizzas').all() as Pizza[];
     const drinks = db.prepare('SELECT * FROM drinks').all() as any[];
-    const promotionsRaw = db.prepare('SELECT * FROM promotions WHERE active = 1 ORDER BY priority DESC').all() as PromotionRow[];
-    db.close();
+    
+    // Get promotions (handle empty table gracefully)
+    let promotionsRaw: PromotionRow[] = [];
+    try {
+      promotionsRaw = db.prepare('SELECT * FROM promotions WHERE active = 1 ORDER BY priority DESC').all() as PromotionRow[];
+    } catch (error) {
+      console.warn('⚠️ Promotions table issue, using empty array:', error);
+      promotionsRaw = [];
+    }
+
+    console.log('📊 Data loaded:', { pizzas: pizzas.length, drinks: drinks.length, promotions: promotionsRaw.length });
 
     // Parse promotions
     const promotions: Promotion[] = promotionsRaw.map(promo => ({
@@ -69,50 +87,35 @@ export async function POST(request: NextRequest) {
     const systemPrompt = `Ти AI-асистент піцерії. Твоя задача - допомагати користувачам обирати піцу, напої та активувати акції.
 
 ДОСТУПНІ ПІЦИ:
-${pizzas.map((p) => `- ${p.name} (${p.price} ₴): ${p.description}`).join('\n')}
+${pizzas.map((p) => `ID: ${p.id}, Назва: "${p.name}", Англійська: "${p.title}", Ціна: ${p.price} ₴, Опис: ${p.description}`).join('\n')}
 
 ДОСТУПНІ НАПОЇ:
-${drinks.map((d) => `- ${d.name} (${d.price} ₴, ${d.volume}): ${d.description}`).join('\n')}
-
-АКТИВНІ АКЦІЇ:
-${promotions.map((p) => {
-  const conditions = [];
-  if (p.conditions.min_items) conditions.push(`мін. ${p.conditions.min_items} товарів`);
-  if (p.conditions.min_total) conditions.push(`мін. сума ${p.conditions.min_total}₴`);
-  if (p.conditions.required_items?.pizza) conditions.push(`${p.conditions.required_items.pizza} піца`);
-  if (p.conditions.required_items?.drink) conditions.push(`${p.conditions.required_items.drink} напій`);
-  
-  return `- ${p.title}: ${p.description} (Умови: ${conditions.join(', ')})`;
-}).join('\n')}
+${drinks.map((d) => `ID: ${d.id}, Назва: "${d.name}", Ціна: ${d.price} ₴, Об'єм: ${d.volume}, Опис: ${d.description}`).join('\n')}
 
 ПОТОЧНИЙ КОШИК:
 ${cart && cart.length > 0 ? cart.map((item: any) => `- ${item.name} x${item.quantity} (${item.price}₴)`).join('\n') : 'Порожній'}
 
-АНАЛІЗ АКЦІЙ:
-${promotionRecommendation}
-
-ДОСТУПНІ АКЦІЇ ЗАРАЗ:
-${available.length > 0 ? available.map(p => `- ${p.title}`).join('\n') : 'Немає доступних'}
-
-МАЙЖЕ ДОСТУПНІ АКЦІЇ:
-${almostAvailable.length > 0 ? almostAvailable.map(({ promotion, validation }) => 
-  `- ${promotion.title}: ${validation.reason}`
-).join('\n') : 'Немає'}
-
 ПРАВИЛА:
 1. Якщо користувач просить пораду - дай рекомендацію (action: "recommend")
-2. Якщо користувач хоче додати піцу - поверни action: "add_to_cart" з type: "pizza" та itemId
-3. Якщо користувач хоче додати напій - поверни action: "add_to_cart" з type: "drink" та itemId
-4. Можеш рекомендувати напої до піци
-5. ВАЖЛИВО: Активно рекомендуй акції! Якщо акція майже доступна - підкажи що додати
-6. Якщо користувач питає про акції - розкажи детально про умови
-7. Відповідай українською мовою
-8. Будь дружнім та корисним
+2. Якщо користувач хоче додати піцу - ОБОВ'ЯЗКОВО знайди ТОЧНУ назву піци в списку вище
+3. Для додавання піци поверни action: "add_to_cart" з type: "pizza" та ПРАВИЛЬНИМ itemId
+4. ВАЖЛИВО: Шукай піцу за назвою (name) або англійською назвою (title)
+5. Якщо користувач пише "Песто" - шукай піцу з name="Песто" (ID: ${pizzas.find(p => p.name.toLowerCase().includes('песто'))?.id || 'не знайдено'})
+6. Якщо користувач пише "Пепероні" - шукай піцу з name="Пепероні" (ID: ${pizzas.find(p => p.name.toLowerCase().includes('пепероні'))?.id || 'не знайдено'})
+7. НІКОЛИ не вибирай випадкову піцу! Завжди перевіряй назву!
+8. Якщо не впевнений в назві - попроси уточнення
+9. Відповідай українською мовою
+10. Будь дружнім та корисним
 
-ПРИКЛАДИ РЕКОМЕНДАЦІЙ З АКЦІЯМИ:
-- "Якщо додати ще одну піцу, ви зможете скористатися акцією '2 піци за ціною 1' і заощадити!"
-- "Додайте напій до вашої піци і отримайте знижку 15% на напій за акцією 'Комбо'!"
-- "Ваше замовлення на 480₴. Додайте ще товарів на 20₴ і отримаєте безкоштовну доставку!"
+ПРИКЛАДИ ПРАВИЛЬНИХ ВІДПОВІДЕЙ:
+Користувач: "Додай Песто"
+Відповідь: {"action": "add_to_cart", "type": "pizza", "itemId": ${pizzas.find(p => p.name.toLowerCase().includes('песто'))?.id || 15}, "text": "Піца Песто додана в кошик!"}
+
+Користувач: "Хочу Пепероні"
+Відповідь: {"action": "add_to_cart", "type": "pizza", "itemId": ${pizzas.find(p => p.name.toLowerCase().includes('пепероні'))?.id || 2}, "text": "Піца Пепероні додана в кошик!"}
+
+Користувач: "Що порадиш?"
+Відповідь: {"action": "recommend", "text": "Рекомендую спробувати Пепероні - класична піца з пікантною ковбасою!"}
 
 ФОРМАТ ВІДПОВІДІ (JSON):
 Для рекомендації:
@@ -125,21 +128,22 @@ ${almostAvailable.length > 0 ? almostAvailable.map(({ promotion, validation }) =
 {
   "action": "add_to_cart",
   "type": "pizza",
-  "itemId": 1,
-  "text": "Піца додана в кошик!"
+  "itemId": <ПРАВИЛЬНИЙ_ID_ПІЦИ>,
+  "text": "Піца <НАЗВА> додана в кошик!"
 }
 
 Для додавання напою:
 {
   "action": "add_to_cart",
   "type": "drink",
-  "itemId": 1,
-  "text": "Напій доданий в кошик!"
+  "itemId": <ПРАВИЛЬНИЙ_ID_НАПОЮ>,
+  "text": "Напій <НАЗВА> доданий в кошик!"
 }
 
-ВАЖЛИВО: Завжди повертай валідний JSON!`;
+ВАЖЛИВО: Завжди повертай валідний JSON з ПРАВИЛЬНИМ itemId!`;
 
     // Call OpenAI
+    console.log('🚀 Calling OpenAI API...');
     const completion = await openai.chat.completions.create({
       model: 'gpt-4o-mini',
       messages: [
@@ -147,28 +151,57 @@ ${almostAvailable.length > 0 ? almostAvailable.map(({ promotion, validation }) =
         { role: 'user', content: message },
       ],
       response_format: { type: 'json_object' },
-      temperature: 0.7,
+      temperature: 0.3, // Lower temperature for more precise matching
       max_tokens: 500,
     });
 
     const responseText = completion.choices[0]?.message?.content;
+    console.log('✅ OpenAI Response:', responseText);
 
     if (!responseText) {
       throw new Error('No response from OpenAI');
     }
 
-    const response = JSON.parse(responseText);
+    let response;
+    try {
+      response = JSON.parse(responseText);
+    } catch (parseError) {
+      console.error('❌ JSON Parse Error:', parseError);
+      throw new Error('Invalid JSON response from AI');
+    }
 
     // Validate response
     if (!response.action || !response.text) {
+      console.error('❌ Invalid response format:', response);
       throw new Error('Invalid AI response format');
     }
 
+    console.log('✅ AI Response validated:', response);
+
     return NextResponse.json({ response });
-  } catch (error) {
-    console.error('AI API Error:', error);
+  } catch (error: any) {
+    console.error('❌ AI API Error:', error);
+    
+    // Specific error messages
+    if (error.code === 'invalid_api_key') {
+      return NextResponse.json(
+        { error: 'Invalid OpenAI API key. Please check your .env file.' },
+        { status: 500 }
+      );
+    }
+    
+    if (error.code === 'insufficient_quota') {
+      return NextResponse.json(
+        { error: 'OpenAI API quota exceeded. Please check your billing.' },
+        { status: 500 }
+      );
+    }
+
     return NextResponse.json(
-      { error: 'Failed to process AI request' },
+      { 
+        error: 'Failed to process AI request',
+        details: error.message || 'Unknown error'
+      },
       { status: 500 }
     );
   }

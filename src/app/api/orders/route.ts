@@ -1,7 +1,6 @@
 import { NextResponse } from 'next/server';
 import { getCurrentUser } from '@/lib/auth/middleware';
-import Database from 'better-sqlite3';
-import path from 'path';
+import { getDb } from '@/lib/db';
 
 interface OrderItem {
   pizza_name: string;
@@ -18,37 +17,6 @@ interface Order {
   items: OrderItem[];
 }
 
-function initOrdersTables() {
-  const dbPath = path.join(process.cwd(), 'database.db');
-  const db = new Database(dbPath);
-
-  // Create orders table
-  db.exec(`
-    CREATE TABLE IF NOT EXISTS orders (
-      id INTEGER PRIMARY KEY AUTOINCREMENT,
-      user_id INTEGER NOT NULL,
-      total REAL NOT NULL,
-      status TEXT DEFAULT 'completed',
-      created_at DATETIME DEFAULT CURRENT_TIMESTAMP,
-      FOREIGN KEY (user_id) REFERENCES users(id)
-    )
-  `);
-
-  // Create order_items table
-  db.exec(`
-    CREATE TABLE IF NOT EXISTS order_items (
-      id INTEGER PRIMARY KEY AUTOINCREMENT,
-      order_id INTEGER NOT NULL,
-      pizza_name TEXT NOT NULL,
-      quantity INTEGER NOT NULL,
-      price REAL NOT NULL,
-      FOREIGN KEY (order_id) REFERENCES orders(id)
-    )
-  `);
-
-  db.close();
-}
-
 export async function GET() {
   try {
     const user = await getCurrentUser();
@@ -60,11 +28,7 @@ export async function GET() {
       );
     }
 
-    // Initialize tables if not exist
-    initOrdersTables();
-
-    const dbPath = path.join(process.cwd(), 'database.db');
-    const db = new Database(dbPath);
+    const db = getDb();
 
     // Get orders for user
     const orders = db
@@ -88,8 +52,6 @@ export async function GET() {
         items,
       };
     });
-
-    db.close();
 
     return NextResponse.json({ orders: ordersWithItems });
   } catch (error) {
@@ -121,20 +83,21 @@ export async function POST(request: Request) {
       );
     }
 
-    // Initialize tables if not exist
-    initOrdersTables();
+    const db = getDb();
 
-    const dbPath = path.join(process.cwd(), 'database.db');
-    const db = new Database(dbPath);
-
-    // Create order
+    // Create order with items as JSON
     const orderStmt = db.prepare(
-      'INSERT INTO orders (user_id, total, status) VALUES (?, ?, ?)'
+      'INSERT INTO orders (user_id, items, total, status) VALUES (?, ?, ?, ?)'
     );
-    const orderResult = orderStmt.run(user.id, total, 'completed');
+    const orderResult = orderStmt.run(
+      user.id, 
+      JSON.stringify(items), 
+      total, 
+      'completed'
+    );
     const orderId = orderResult.lastInsertRowid;
 
-    // Create order items
+    // Create order items in separate table
     const itemStmt = db.prepare(
       'INSERT INTO order_items (order_id, pizza_name, quantity, price) VALUES (?, ?, ?, ?)'
     );
@@ -142,8 +105,6 @@ export async function POST(request: Request) {
     for (const item of items) {
       itemStmt.run(orderId, item.name, item.quantity, item.price);
     }
-
-    db.close();
 
     return NextResponse.json({
       success: true,

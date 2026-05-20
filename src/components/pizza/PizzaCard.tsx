@@ -25,7 +25,7 @@ export function PizzaCard({ id, name, description, price, image, discount = 0 }:
   return (
     <div className="bg-gray-800 rounded-xl overflow-hidden shadow-sm hover:shadow-md transition-all h-full flex flex-col border border-gray-700">
       {/* Image */}
-      <div className="relative w-full aspect-4/3 bg-gray-700">
+      <div className="relative w-full aspect-4/3 bg-gray-700 flex items-center justify-center p-4">
         {hasDiscount && (
           <div className="absolute top-3 right-3 bg-red-500 text-white text-sm font-bold px-3 py-1 rounded-lg z-10">
             -{discount}%
@@ -35,7 +35,7 @@ export function PizzaCard({ id, name, description, price, image, discount = 0 }:
           src={imgSrc}
           alt={name}
           fill
-          className={`object-cover transition-opacity duration-300 ${
+          className={`object-contain transition-opacity duration-300 ${
             isLoading ? 'opacity-0' : 'opacity-100'
           }`}
           onLoad={() => setIsLoading(false)}

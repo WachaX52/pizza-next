@@ -1,7 +1,6 @@
 import { NextRequest, NextResponse } from 'next/server';
 import { getCurrentUser } from '@/lib/auth/middleware';
-import Database from 'better-sqlite3';
-import path from 'path';
+import { getDb } from '@/lib/db';
 
 export async function POST(request: NextRequest) {
   try {
@@ -24,8 +23,7 @@ export async function POST(request: NextRequest) {
       );
     }
 
-    const dbPath = path.join(process.cwd(), 'database.db');
-    const db = new Database(dbPath);
+    const db = getDb();
 
     // Create order
     const orderStmt = db.prepare(`
@@ -66,8 +64,6 @@ export async function POST(request: NextRequest) {
         item.id || null
       );
     }
-
-    db.close();
 
     return NextResponse.json({
       success: true,

@@ -58,41 +58,97 @@ export function AiChat() {
     };
 
     setMessages((prev) => [...prev, userMessage]);
+    const userInput = input;
     setInput('');
     setIsLoading(true);
 
     try {
+      console.log('🤖 Sending AI request:', userInput);
+      
       const response = await fetch('/api/ai', {
         method: 'POST',
         headers: { 'Content-Type': 'application/json' },
         body: JSON.stringify({
-          message: input,
+          message: userInput,
           cart: cartItems.map((item) => ({
             id: item.id,
             name: item.name,
             quantity: item.quantity,
+            price: item.price,
           })),
         }),
       });
 
       if (!response.ok) {
-        throw new Error('Failed to get AI response');
+        const errorData = await response.json().catch(() => ({}));
+        console.error('❌ AI API Error:', errorData);
+        throw new Error(errorData.error || 'Failed to get AI response');
       }
 
       const data: { response: AiResponse } = await response.json();
       const aiResponse = data.response;
+      
+      console.log('✅ AI Response:', aiResponse);
 
       // Handle add_to_cart action
       if (aiResponse.action === 'add_to_cart') {
         const itemType = (aiResponse as any).type || 'pizza';
         const itemId = (aiResponse as any).itemId || (aiResponse as any).pizzaId;
 
+        console.log('🛒 Adding to cart:', { itemType, itemId });
+
         if (itemType === 'pizza') {
           const pizzasResponse = await fetch('/api/pizzas');
+          if (!pizzasResponse.ok) {
+            throw new Error('Failed to fetch pizzas');
+          }
           const pizzas = await pizzasResponse.json();
-          const pizza = pizzas.find((p: any) => p.id === itemId);
+          
+          // Find pizza by ID first
+          let pizza = pizzas.find((p: any) => p.id === itemId);
+          
+          // If not found by ID, try to find by name from user message
+          if (!pizza) {
+            const searchTerms = userInput
+              .toLowerCase()
+              .replace(/додай|добав|хочу|піцу|піца/gi, '')
+              .trim();
+            
+            console.log('🔍 Searching pizza:', searchTerms);
+            
+            // Try exact match first (case-insensitive)
+            pizza = pizzas.find((p: any) => 
+              p.name.toLowerCase() === searchTerms ||
+              p.title.toLowerCase() === searchTerms
+            );
+            
+            // If no exact match, try partial match
+            if (!pizza && searchTerms) {
+              const matches = pizzas.filter((p: any) =>
+                p.name.toLowerCase().includes(searchTerms) ||
+                p.title.toLowerCase().includes(searchTerms)
+              );
+              
+              if (matches.length === 1) {
+                pizza = matches[0];
+              } else if (matches.length > 1) {
+                // Multiple matches - ask for clarification
+                const matchNames = matches.map((p: any) => p.name).join(', ');
+                const clarificationMessage: Message = {
+                  id: (Date.now() + 1).toString(),
+                  role: 'assistant',
+                  content: `Знайдено кілька піц: ${matchNames}. Будь ласка, уточніть назву.`,
+                  timestamp: new Date(),
+                };
+                setMessages((prev) => [...prev, clarificationMessage]);
+                setIsLoading(false);
+                return;
+              }
+            }
+          }
 
           if (pizza) {
+            console.log('✅ Pizza found:', pizza.name);
             const discountedPrice = pizza.discount > 0 
               ? Math.round(pizza.price * (1 - pizza.discount / 100))
               : pizza.price;
@@ -105,13 +161,29 @@ export function AiChat() {
               type: 'pizza',
               discount: pizza.discount || 0,
             });
+          } else {
+            // Pizza not found
+            console.warn('⚠️ Pizza not found');
+            const notFoundMessage: Message = {
+              id: (Date.now() + 1).toString(),
+              role: 'assistant',
+              content: 'Вибачте, не знайшов таку піцу в меню. Спробуйте іншу назву або перегляньте доступні піци.',
+              timestamp: new Date(),
+            };
+            setMessages((prev) => [...prev, notFoundMessage]);
+            setIsLoading(false);
+            return;
           }
         } else if (itemType === 'drink') {
           const drinksResponse = await fetch('/api/drinks');
+          if (!drinksResponse.ok) {
+            throw new Error('Failed to fetch drinks');
+          }
           const drinks = await drinksResponse.json();
           const drink = drinks.find((d: any) => d.id === itemId);
 
           if (drink) {
+            console.log('✅ Drink found:', drink.name);
             addItem({
               id: drink.id,
               name: drink.name,
@@ -132,12 +204,12 @@ export function AiChat() {
       };
 
       setMessages((prev) => [...prev, assistantMessage]);
-    } catch (error) {
-      console.error('AI Error:', error);
+    } catch (error: any) {
+      console.error('❌ AI Error:', error);
       const errorMessage: Message = {
         id: (Date.now() + 1).toString(),
         role: 'assistant',
-        content: 'Вибачте, сталася помилка. Спробуйте ще раз.',
+        content: error.message || 'Вибачте, сталася помилка. Спробуйте ще раз.',
         timestamp: new Date(),
       };
       setMessages((prev) => [...prev, errorMessage]);

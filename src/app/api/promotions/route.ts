@@ -1,6 +1,5 @@
 import { NextResponse } from 'next/server';
-import Database from 'better-sqlite3';
-import path from 'path';
+import { getDb } from '@/lib/db';
 import { Promotion, PromotionConditions } from '@/types/promotion.types';
 
 interface PromotionRow {
@@ -20,14 +19,11 @@ interface PromotionRow {
 
 export async function GET() {
   try {
-    const dbPath = path.join(process.cwd(), 'database.db');
-    const db = new Database(dbPath);
+    const db = getDb();
 
     const promotions = db
       .prepare('SELECT * FROM promotions WHERE active = 1 ORDER BY priority DESC, created_at DESC')
       .all() as PromotionRow[];
-
-    db.close();
 
     // Parse JSON conditions
     const parsedPromotions: Promotion[] = promotions.map(promo => ({
